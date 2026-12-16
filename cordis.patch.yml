@@ -1,0 +1,4 @@
+# Bundle patch for dsh-skill-map: insert one row into the profile tree.
+- insert:
+    - id: skill-map
+      name: dsh-skill-map

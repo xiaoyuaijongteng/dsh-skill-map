@@ -1,0 +1,56 @@
+{
+  "name": "dsh-skill-map",
+  "version": "0.4.1",
+  "description": "List every DeepSeek Harness skill on disk grouped by discovery root and priority rank, inspect and manage them in a Web sidebar panel (tags, summaries, editing and rollback), with a model-facing tool and JSON routes.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./scan": "./lib/scan.js",
+    "./edit": "./lib/edit.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "dsh-skill-map": "bin/cli.js"
+  },
+  "scripts": {
+    "test": "node scripts/check-manifest.mjs && node scripts/smoke.mjs && node scripts/smoke-edit.mjs && node scripts/smoke-client.mjs && node scripts/smoke-store.mjs"
+  },
+  "files": [
+    "lib",
+    "bin",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "icon": "./icon.svg",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "skill",
+    "skills"
+  ],
+  "license": "MIT",
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ],
+      "platform": "web"
+    }
+  }
+}
