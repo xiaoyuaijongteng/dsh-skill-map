@@ -12,7 +12,7 @@
 
 三种用法：侧栏面板（DSH Web）、`skill_map` 工具（会话里）、CLI（终端）。
 
-> 当前版本 **0.4.1**（Phase 3 编辑与回滚 + 分区折叠），要求 DSH `^0.3.0-rc.2`（已在 0.3.0-rc.2 实机验证）。
+> 当前版本 **0.5.0**（Phase 4 安装：GitHub 仓库 / ZIP），要求 DSH `^0.3.0-rc.2`（已在 0.3.0-rc.2 实机验证）。
 
 ## 面板
 
@@ -20,7 +20,7 @@
 
 | 区域 | 内容 |
 | --- | --- |
-| 顶部（固定） | `技能总览` + 版本徽标 + 生效/被遮蔽/无效/目录数统计 |
+| 顶部（固定） | `技能总览` + 版本徽标 + 生效/被遮蔽/无效/目录数统计，右侧「＋ 安装技能」按钮 |
 | 筛选行（固定） | 按名称或描述筛选的输入框、刷新按钮 |
 | 内容区（滚动） | 按 rank 分区；**每个分区默认收起**，点分区头右侧「展开（N）」才显示该区的行（再点「收起」）；每区显示来源、绝对路径、条目数；每行状态标签 + 名称 + 两行描述 + 标签 chips（手改过的会带「手改」标记） |
 
@@ -61,6 +61,21 @@
 ![滚动后](docs/panel-0.2.3-scrolled.png)
 
 面板不依赖 Remote 服务、不需要打开会话：node 半边注册 `GET /skill-map/catalog.json`，浏览器端只 `fetch` 这份 JSON。Electron 桌面端没有 Web Server，那段路由注册会自动跳过，工具照常可用。
+
+### 安装技能（0.5.0）
+
+列表顶部点「＋ 安装技能」展开安装卡片（再点「收起安装」收起），支持两种来源：
+
+| 来源 | 操作 |
+| --- | --- |
+| GitHub 仓库 | 填 `owner/repo` 或仓库链接（可带分支、仓库内目录），点「获取技能列表」。下载整个仓库的 ZIP 归档（上限 64 MiB），在临时目录中解析，点「安装这个」前不会写入技能目录 |
+| ZIP 文件 | 选择本地 ZIP（上限 16 MiB，解压后 128 MiB / 4000 个条目），同样先点「获取技能列表」查看 |
+
+- 预览列表里每个有效技能一行，点「安装这个」只装它；ZIP 里有多个有效技能时还有「安装全部有效技能（N 个）」按钮；无效条目会列出跳过原因。目录穿越（zip-slip）、符号链接条目、绝对路径等不安全条目会被列为跳过，不会写入。
+- 安装位置三选一：**全局** `~/.dsh/skills`（rank 400）、**当前工作区** `<项目根>/.dsh/skills`（rank 100，项目根由 `cwd` 向上找 `.git` 或回退 `cwd`）、**自定义目录**（绝对路径）。选过的目标会被记住为下次默认（`settings.json` 的 `defaultTarget` / `defaultCustomDir`），自定义目录不在技能发现根里时安装后不会出现在清单中。
+- 目标目录已有同名技能（已生效或被遮蔽都算）时不覆盖，结果里列出「冲突」；要换版本请先手动处理旧目录。安装成功的条目在 `cache.json` 里记录 `origin`（`github` 含 owner/repo/branch/url/directory，或 `zip` 含 zipFileName/directory，以及 `installedAt`），并立刻按规则打标签、刷新清单。
+- 安装只是把文件复制进技能根目录：DSH 的技能索引发现文件变化后自动失效，下一次模型调用或 `skill_map` / 面板请求即可看到新技能；无需重启。
+- GitHub 归档走 `https://github.com/<owner>/<repo>/archive/refs/heads/<branch>.zip`，先试 `main` 再试 `master`（或你在列表里选好的分支）；网络不可达/仓库不存在时面板会给出可读错误。下载与解压逻辑移植自 [sulfide2085/dsh-skill-manager](https://github.com/sulfide2085/dsh-skill-manager)（MIT），改成零依赖实现（`lib/install.js`）。测试用的 `DSH_SKILL_MAP_GITHUB_BASE` 可把归档地址指向本地服务。
 
 ## 安装
 
@@ -124,7 +139,7 @@ node bin/cli.js --max-desc 60            # 截断描述长度
 | 文件 | 内容 |
 | --- | --- |
 | `cache.json` | schema v1。key = `绝对路径::name`；每条记 `sha256/mtimeMs/size`、`tags { auto, manual }`、`summary`（`{ text, sourceHash, model, updatedAt, state: ready\|stale }` 或 `null`）、`origin`（安装来源，Phase 4 写入）、`writability`（`writable` / `readonly`）、`firstSeenAt/lastSeenAt` |
-| `settings.json` | `{ version: 1, defaultTarget: 'user-dsh' }`，Phase 4 安装弹窗的默认目标 |
+| `settings.json` | `{ version: 1, defaultTarget: 'user-dsh', defaultCustomDir? }`，安装卡片记住的默认目标 |
 | `backups/<sha1(key)[:20]>/` | 每个 skill 一份快照目录：`<ISO 时间戳>-<op>[-n].md` + `index.json`，滚动保留 20 份（0.4.0 起：每次保存/恢复前由服务端写入） |
 
 缓存同步发生在每次清单请求（面板 `GET /skill-map/catalog.json` 或工具 `skill_map`）时，规则如下：
@@ -148,6 +163,9 @@ node bin/cli.js --max-desc 60            # 截断描述长度
 | `POST /skill-map/skill/save` | `{ key, sha256, edit: { description, whenToUse, modelInvocable, userInvocable, body } }` → `{ ok, key, unchanged, sha256, backup }`。`sha256` 与磁盘当前不一致 409；`description` 空、开关非布尔 400；状态/只读/符号链接等 403；`unchanged: true` 时不写文件也不建快照 |
 | `GET /skill-map/skill/history?key=<key>` | 该技能的备份列表（新→旧）：`{ ok, key, currentSha, items[] }`，每条带 `current`（hash 与磁盘一致时 true）；加 `&file=<快照文件名>` 返回单个快照 `{ ok, file, text, item }`；文件名格式不符 400，未知 key/快照 404 |
 | `POST /skill-map/skill/restore` | `{ key, file }` → 把当前内容先快照（`restore` 操作）再写回该快照；返回 `{ ok, key, file, unchanged, sha256, backup }`；与当前相同则 `unchanged: true` |
+| `GET /skill-map/install/options` | 返回 `{ ok, destinations: [{ target, label, path }], defaultTarget, defaultCustomDir, limits: { maxUploadZipBytes, maxArchiveBytes, maxZipEntries, maxExtractedBytes, requestTimeoutMs } }`；POST 405 |
+| `POST /skill-map/install/preview` | `{ source: 'github', spec, branch?, directory? }` 或 `{ source: 'zip', zipBase64, zipFileName? }` → 返回 `{ ok, source, owner, repo, branch }` 或 `{ ok, source, zipFileName }`，加 `skills: [{ name, description, directory, valid, reason? }]`；不落盘。ZIP 无效 400，网络/仓库错误 404/502 |
+| `POST /skill-map/install` | 同上来源参数 + `{ target: 'user-dsh' \| 'project' \| 'custom', destDir?, directory? }` → 把有效技能复制进目标技能根；返回 `{ ok, source, target, destRoot, installed, conflicts, skipped, skippedEntries }`。`directory` 同时用于 ZIP（按预览里的目录只装一个）；自定义目标缺 `destDir` 或非绝对路径 400 |
 
 GET 路由注册显式写 `auth: 'required'`：DSH ≥ 0.2.2-rc.2 默认就是 required，旧写法依赖默认值；这些路由会暴露本机路径，绝不对匿名开放。无认证的 `curl` 访问 401 属正常（浏览器同源会话自带凭据）。
 
@@ -164,7 +182,7 @@ GET 路由注册显式写 `auth: 'required'`：DSH ≥ 0.2.2-rc.2 默认就是 r
 - 编辑表单只覆盖 `description` / `whenToUse` / 两个调用开关 / 正文；`name` 与 frontmatter 里其他键（`metadata` 等）不在表单里（原样保留，属性值里的引号/转义风格在重写后可能变成双引号）。
 - 备份快照保存在插件数据目录，最多 20 份且不随技能目录被 git 跟踪；需要长期留存的旧版本请自行另存。
 - 历史快照是整份 SKILL.md，不做多文件或目录级回滚；「精简版」的缓存与标签手改仍没有历史（它们的写入不是文件）。
-- 安装/更新/停用 skill 的界面仍是 Phase 4/5，尚未提供。
+- 更新检查与停用（`SKILL.md.disabled` 的重命名开关）界面仍是 Phase 5，尚未提供；安装遇到同名冲突只报告、不提供覆盖按钮。
 
 ## 排查
 
@@ -180,18 +198,19 @@ GET 路由注册显式写 `auth: 'required'`：DSH ≥ 0.2.2-rc.2 默认就是 r
 
 ```powershell
 cd C:\Users\q123q\Documents\playai\dsh-skill-map
-npm test                        # 下面五条串起来跑
+npm test                        # 下面六条串起来跑
 node scripts/check-manifest.mjs # manifest 闸门：dsh.client.platform / ./client / inject 形状
 node scripts/smoke.mjs          # 23 项：扫描器（含 .disabled）+ 工具定义，0 依赖，临时目录造夹具
 node scripts/smoke-edit.mjs     # 45 项：frontmatter 重写、校验、幂等、原子写与扫描往返
-node scripts/smoke-client.mjs   # 133 项：bundle 装载、槽位注册、面板渲染、高度贴合、滚动契约、8 条 HTTP 路由（CSRF/乐观锁/流式生成/错误路径、真实 HTTP 往返）、详情与编辑辅助函数
+node scripts/smoke-install.mjs  # 61 项：ZIP 解析与安全限制、归档发现、安装/单技能/冲突、GitHub 下载重试与 main→master 回退
+node scripts/smoke-client.mjs   # 172 项：bundle 装载、槽位注册、面板渲染、高度贴合、滚动契约、11 条 HTTP 路由（CSRF/乐观锁/流式生成/错误路径/安装预览与落盘、真实 HTTP 往返）、详情/编辑/安装卡片辅助函数
 node scripts/smoke-store.mjs    # 44 项：标签规则、缓存合并/失效、手动标签、精简版写入与过期、备份轮转、settings
 node bin/cli.js --cwd .         # 直接看当前工作区
 ```
 
 工具定义零依赖：`lib/index.js` 手写 `ToolDefinition`，其中两份原始 JSON Schema 由 `scripts/compile-schema.mjs`（一次性生成器，需真实 `@deepseek-ai/dsh-tools`）产出后硬编码，因此本包安装位置不需要能解析到 `@deepseek-ai/*` 运行时包。
 
-node 半边文件：`lib/index.js`（工具 + 路由 + 详情）、`lib/scan.js`（发现/遮蔽/停用/渲染）、`lib/edit.js`（frontmatter 写回、校验与原子写）、`lib/tags.js`（规则标签）、`lib/store.js`（cache/settings/backups，零依赖）。浏览器半边仍只 `require('react')`，不碰任何 `@deepseek-ai/*` 客户端包（DSH 0.3 已升到 React 19，宿主模块表只提供 `react` / `react/jsx-runtime` 等）。
+node 半边文件：`lib/index.js`（工具 + 路由 + 详情）、`lib/scan.js`（发现/遮蔽/停用/渲染）、`lib/edit.js`（frontmatter 写回、校验与原子写）、`lib/tags.js`（规则标签）、`lib/store.js`（cache/settings/backups，零依赖）、`lib/install.js`（ZIP 解析、GitHub 归档下载与技能安装，零依赖）。浏览器半边仍只 `require('react')`，不碰任何 `@deepseek-ai/*` 客户端包（DSH 0.3 已升到 React 19，宿主模块表只提供 `react` / `react/jsx-runtime` 等）。
 
 浏览器半边 `lib/client.js` 是手写的 CommonJS bundle（`window.__ModuleLoader__.load`），不经过打包器：`react` 从宿主模块表取，样式与组件全部自带。它只注册两个槽位：
 
@@ -208,6 +227,7 @@ node 半边文件：`lib/index.js`（工具 + 路由 + 详情）、`lib/scan.js`
 
 ## 变更记录
 
+- **0.5.0**：Phase 4 安装技能——面板顶部「＋ 安装技能」卡片：GitHub 仓库（`owner/repo` 或链接，可选分支/目录，下载归档上限 64 MiB）与本地 ZIP（上限 16 MiB，解压后 128 MiB / 4000 条目），先预览有效/无效技能再安装（单个或全部），三种安装目标（全局 / 当前工作区 / 自定义目录，记住上次选择为默认），绝不覆盖同名冲突，安装来源写入 `origin`；新增 `lib/install.js`（移植自 sulfide2085/dsh-skill-manager，MIT，零依赖）与路由 `/skill-map/install/options`、`/skill-map/install/preview`、`/skill-map/install`；新增 `scripts/smoke-install.mjs`（61 项），smoke-client 141 → 172 项（11 条路由 + 安装卡片）。
 - **0.4.1**：分区默认收起——每个 rank 分区默认只显示头部（rank、来源、路径、条目数），用头部右侧「展开（N）」/「收起」按钮展开该分区；有筛选关键词时匹配的分区自动展开（按钮隐藏）。smoke-client 新增 8 项折叠/按钮/搜索自动展开断言（133 → 141 项）。
 - **0.4.0**：Phase 3 编辑与回滚——详情页可编辑并保存 SKILL.md（frontmatter 受管字段 + 正文，保留其他键，写前校验、`sha256` 乐观锁、同目录临时文件原子写），保存/恢复前自动快照旧内容（滚动 20 份），历史列表 + 行级 diff（LCS）+ 可撤销的恢复；新增 `lib/edit.js` 与路由 `/skill-map/skill/save`、`/skill-map/skill/history`、`/skill-map/skill/restore`（均 `auth: 'required'` + 同源/CSRF 校验）；权限边界（内置 rank≥600 只读、无效/停用不可编、符号链接与越界拒绝、只读文件拒绝）；新增 `scripts/smoke-edit.mjs`（45 项）；smoke-client 94 → 133 项（测试改用隔离的临时 DSH_HOME 夹具，不再依赖本机真实技能）。
 - **0.3.1**：Phase 2 面板详情与精简版——点击行进入详情（基本信息 / 标签 / 精简版 / SKILL.md 原文），可手改标签（`POST /skill-map/tags`），按需调用默认模型流式生成精简版（`POST /skill-map/summary/generate`，NDJSON，不自动保存），可编辑后保存或清除（`POST /skill-map/summary`），内容变化后自动标为过期；写路由带自定义头 + 同源校验；行上显示标签 chips；smoke-client 94 项、smoke-store 44 项。

@@ -1,7 +1,7 @@
 {
   "name": "dsh-skill-map",
-  "version": "0.4.1",
-  "description": "List every DeepSeek Harness skill on disk grouped by discovery root and priority rank, inspect and manage them in a Web sidebar panel (tags, summaries, editing and rollback), with a model-facing tool and JSON routes.",
+  "version": "0.5.0",
+  "description": "List every DeepSeek Harness skill on disk grouped by discovery root and priority rank, inspect and manage them in a Web sidebar panel (tags, summaries, editing, rollback and installing skills from GitHub or ZIP), with a model-facing tool and JSON routes.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -13,6 +13,7 @@
     },
     "./scan": "./lib/scan.js",
     "./edit": "./lib/edit.js",
+    "./install": "./lib/install.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
@@ -20,7 +21,7 @@
     "dsh-skill-map": "bin/cli.js"
   },
   "scripts": {
-    "test": "node scripts/check-manifest.mjs && node scripts/smoke.mjs && node scripts/smoke-edit.mjs && node scripts/smoke-client.mjs && node scripts/smoke-store.mjs"
+    "test": "node scripts/check-manifest.mjs && node scripts/smoke.mjs && node scripts/smoke-edit.mjs && node scripts/smoke-install.mjs && node scripts/smoke-client.mjs && node scripts/smoke-store.mjs"
   },
   "files": [
     "lib",

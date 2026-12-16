@@ -118,6 +118,7 @@ globalThis.window = {
   },
 }
 globalThis.document = documentStub
+const realFetch = globalThis.fetch
 globalThis.fetch = async () => {
   throw new Error('fetch is not expected during this offline test')
 }
@@ -295,10 +296,13 @@ const expectedPaths = [
   '/skill-map/skill/save',
   '/skill-map/skill/history',
   '/skill-map/skill/restore',
+  '/skill-map/install/options',
+  '/skill-map/install/preview',
+  '/skill-map/install',
 ]
 ok(
-  'eight routes are registered',
-  routes.length === 8 && expectedPaths.every((path) => routes.some((route) => route.path === path)),
+  'eleven routes are registered',
+  routes.length === 11 && expectedPaths.every((path) => routes.some((route) => route.path === path)),
   routes.map((route) => route.path).join(', '),
 )
 const catalogRoute = routes.find((route) => route.path === '/skill-map/catalog.json')
@@ -309,6 +313,9 @@ const generateRoute = routes.find((route) => route.path === '/skill-map/summary/
 const saveRoute = routes.find((route) => route.path === '/skill-map/skill/save')
 const historyRoute = routes.find((route) => route.path === '/skill-map/skill/history')
 const restoreRoute = routes.find((route) => route.path === '/skill-map/skill/restore')
+const installOptionsRoute = routes.find((route) => route.path === '/skill-map/install/options')
+const installPreviewRoute = routes.find((route) => route.path === '/skill-map/install/preview')
+const installRoute = routes.find((route) => route.path === '/skill-map/install')
 ok('all routes are exact paths', routes.every((route) => route.kind === 'exact'))
 ok('all routes require an authenticated peer', routes.every((route) => route.auth === 'required'))
 
@@ -1015,6 +1022,336 @@ ok('rows carry tags and a click affordance', rowTree.props.role === 'button' && 
 const detailTree = SkillDetail({ skill: detailTarget, onChanged: () => {} })
 ok('detail shows a loading state before fetching', textOf(detailTree).includes('正在读取技能详情'))
 ok('bundle wires the CSRF header on writes', source.includes('x-dsh-skill-map') && source.includes('/skill-map/summary/generate'))
+
+// ---------------------------------------------------------------------------
+// 8. Installer routes: options, ZIP preview / install, GitHub archive install
+//    through a local HTTP server, plus the installer card's initial render.
+// ---------------------------------------------------------------------------
+const {
+  InstallPanel,
+  INSTALL_URL,
+  INSTALL_PREVIEW_URL,
+  INSTALL_OPTIONS_URL,
+  readFileAsBase64,
+} = moduleExports.internals
+ok(
+  'client points at the install routes',
+  INSTALL_URL === '/skill-map/install' &&
+    INSTALL_PREVIEW_URL === '/skill-map/install/preview' &&
+    INSTALL_OPTIONS_URL === '/skill-map/install/options' &&
+    typeof readFileAsBase64 === 'function',
+)
+
+const optionsResponse = await invoke(installOptionsRoute, { method: 'GET', url: '/skill-map/install/options' })
+const optionsBody = JSON.parse(optionsResponse.body)
+ok(
+  'GET install options answers 200 with three destinations and limits',
+  optionsResponse.status === 200 &&
+    optionsBody.ok === true &&
+    optionsBody.destinations?.length === 3 &&
+    optionsBody.limits?.maxUploadZipBytes === 16 * 1024 * 1024 &&
+    optionsBody.limits?.maxArchiveBytes === 64 * 1024 * 1024,
+  optionsResponse.body.slice(0, 160),
+)
+ok(
+  'the global destination lives under the fixture DSH home',
+  optionsBody.destinations.find((item) => item.target === 'user-dsh')?.path === join(dshHomeDir, 'skills'),
+)
+ok(
+  'the workspace destination is <project>/.dsh/skills',
+  optionsBody.destinations.find((item) => item.target === 'project')?.path === join(workspaceDir, '.dsh', 'skills'),
+)
+ok('fresh settings default to the global destination', optionsBody.defaultTarget === 'user-dsh')
+ok(
+  'install options answer 405 for POST',
+  (await invoke(installOptionsRoute, { method: 'POST', url: '/skill-map/install/options' })).status === 405,
+)
+
+const { crc32 } = await import('../lib/install.js')
+/** Minimal store-only ZIP writer so the test does not depend on external zip tools. */
+function storeZip(entries) {
+  const chunks = []
+  const central = []
+  let offset = 0
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8')
+    const raw = Buffer.from(entry.data, 'utf8')
+    const crc = crc32(raw)
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0x800, 6)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(raw.length, 18)
+    local.writeUInt32LE(raw.length, 22)
+    local.writeUInt16LE(nameBuf.length, 26)
+    chunks.push(local, nameBuf, raw)
+    const cd = Buffer.alloc(46)
+    cd.writeUInt32LE(0x02014b50, 0)
+    cd.writeUInt16LE(20, 4)
+    cd.writeUInt16LE(20, 6)
+    cd.writeUInt16LE(0x800, 8)
+    cd.writeUInt32LE(crc, 16)
+    cd.writeUInt32LE(raw.length, 20)
+    cd.writeUInt32LE(raw.length, 24)
+    cd.writeUInt16LE(nameBuf.length, 28)
+    cd.writeUInt32LE(offset, 42)
+    central.push(cd, nameBuf)
+    offset += 30 + nameBuf.length + raw.length
+  }
+  const centralBuf = Buffer.concat(central)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(entries.length, 8)
+  eocd.writeUInt16LE(entries.length, 10)
+  eocd.writeUInt32LE(centralBuf.length, 12)
+  eocd.writeUInt32LE(offset, 16)
+  return Buffer.concat([...chunks, centralBuf, eocd])
+}
+
+const installSkillText = (name, description) =>
+  `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\nInstaller smoke body.\n`
+const archiveEntries = [
+  { name: 'skills-main/smoke-install-one/SKILL.md', data: installSkillText('smoke-install-one', '安装测试技能一') },
+  { name: 'skills-main/smoke-install-one/notes.md', data: 'sibling file\n' },
+  { name: 'skills-main/smoke-install-two/SKILL.md', data: installSkillText('smoke-install-two', '安装测试技能二') },
+  { name: 'skills-main/broken-one/SKILL.md', data: installSkillText('Broken Name', 'bad name') },
+]
+const archiveB64 = storeZip(archiveEntries).toString('base64')
+
+const previewNoCsrf = await invoke(
+  installPreviewRoute,
+  postReq('/skill-map/install/preview', { source: 'zip', zipBase64: archiveB64 }, { 'content-type': 'application/json' }),
+)
+ok('install preview without the custom header is refused', previewNoCsrf.status === 403)
+const previewNoZip = await invoke(
+  installPreviewRoute,
+  postReq('/skill-map/install/preview', { source: 'zip' }, WRITE_HEADERS),
+)
+ok('a ZIP preview without data is a 400', previewNoZip.status === 400 && /ZIP/.test(JSON.parse(previewNoZip.body).error))
+const previewBadZip = await invoke(
+  installPreviewRoute,
+  postReq('/skill-map/install/preview', { source: 'zip', zipBase64: Buffer.from('garbage').toString('base64') }, WRITE_HEADERS),
+)
+ok('a corrupt ZIP is refused with 400', previewBadZip.status === 400)
+
+const zipPreviewResponse = await invoke(
+  installPreviewRoute,
+  postReq('/skill-map/install/preview', { source: 'zip', zipBase64: archiveB64, zipFileName: 'smoke.zip' }, WRITE_HEADERS),
+)
+const zipPreviewBody = JSON.parse(zipPreviewResponse.body)
+ok(
+  'ZIP preview lists valid and invalid bundles without installing',
+  zipPreviewResponse.status === 200 &&
+    zipPreviewBody.ok === true &&
+    zipPreviewBody.source === 'zip' &&
+    zipPreviewBody.zipFileName === 'smoke.zip' &&
+    zipPreviewBody.skills.filter((item) => item.valid).length === 2 &&
+    zipPreviewBody.skills.filter((item) => !item.valid).length === 1,
+  zipPreviewResponse.body.slice(0, 300),
+)
+ok(
+  'ZIP preview names both valid skills',
+  zipPreviewBody.skills
+    .filter((item) => item.valid)
+    .map((item) => item.name)
+    .sort()
+    .join(',') === 'smoke-install-one,smoke-install-two',
+)
+ok(
+  'ZIP preview writes nothing into the skills root',
+  await readFile(join(workspaceDir, '.dsh', 'skills', 'smoke-install-one', 'SKILL.md'), 'utf8').then(() => false, () => true),
+)
+
+const installZipBulk = await invoke(
+  installRoute,
+  postReq(
+    '/skill-map/install',
+    { source: 'zip', zipBase64: archiveB64, zipFileName: 'smoke.zip', target: 'project' },
+    WRITE_HEADERS,
+  ),
+)
+const installZipBulkBody = JSON.parse(installZipBulk.body)
+ok(
+  'installing the ZIP into the project writes both valid skills',
+  installZipBulk.status === 200 &&
+    installZipBulkBody.ok === true &&
+    installZipBulkBody.target === 'project' &&
+    installZipBulkBody.destRoot === join(workspaceDir, '.dsh', 'skills') &&
+    installZipBulkBody.installed.length === 2 &&
+    installZipBulkBody.conflicts.length === 0,
+  installZipBulk.body.slice(0, 300),
+)
+ok(
+  'installed entries carry key, rank and status',
+  installZipBulkBody.installed.every((item) => item.key && item.rank === 100 && item.status === 'active'),
+)
+const installedOnDisk = await readFile(join(workspaceDir, '.dsh', 'skills', 'smoke-install-one', 'notes.md'), 'utf8')
+ok('the sibling file is installed next to SKILL.md', installedOnDisk === 'sibling file\n')
+
+const catalogAfterInstall = JSON.parse((await invoke(catalogRoute, { method: 'GET', url: '/skill-map/catalog.json' })).body)
+const installedSkill = catalogAfterInstall.roots
+  .flatMap((root) => root.skills)
+  .find((skill) => skill.name === 'smoke-install-one')
+ok('the catalog lists the freshly installed skill', Boolean(installedSkill) && installedSkill.rank === 100)
+ok(
+  'the cache entry records zip provenance and auto tags',
+  installedSkill?.origin?.kind === 'zip' &&
+    installedSkill?.origin?.zipFileName === 'smoke.zip' &&
+    installedSkill?.origin?.directory === 'smoke-install-one' &&
+    Array.isArray(installedSkill?.tags?.auto) &&
+    installedSkill?.summary === null,
+  JSON.stringify(installedSkill?.origin ?? null),
+)
+
+const optionsAfterInstall = JSON.parse((await invoke(installOptionsRoute, { method: 'GET', url: '/skill-map/install/options' })).body)
+ok('the chosen destination is remembered as the default', optionsAfterInstall.defaultTarget === 'project')
+
+const installZipAgain = await invoke(
+  installRoute,
+  postReq('/skill-map/install', { source: 'zip', zipBase64: archiveB64, zipFileName: 'smoke.zip', target: 'project' }, WRITE_HEADERS),
+)
+const installZipAgainBody = JSON.parse(installZipAgain.body)
+ok(
+  'installing the same ZIP again reports conflicts and overwrites nothing',
+  installZipAgain.status === 200 && installZipAgainBody.installed.length === 0 && installZipAgainBody.conflicts.length === 2,
+  installZipAgain.body.slice(0, 300),
+)
+
+const customOne = join(fixtureRoot, 'custom-skills-one')
+const installZipOne = await invoke(
+  installRoute,
+  postReq(
+    '/skill-map/install',
+    { source: 'zip', zipBase64: archiveB64, zipFileName: 'smoke.zip', target: 'custom', destDir: customOne, directory: 'smoke-install-two' },
+    WRITE_HEADERS,
+  ),
+)
+const installZipOneBody = JSON.parse(installZipOne.body)
+ok(
+  'a ZIP row install with a directory only installs that skill into the custom root',
+  installZipOne.status === 200 &&
+    installZipOneBody.installed.length === 1 &&
+    installZipOneBody.installed[0].name === 'smoke-install-two' &&
+    installZipOneBody.destRoot === customOne,
+  installZipOne.body.slice(0, 300),
+)
+ok(
+  'the other ZIP skill was not copied into the custom root',
+  await readFile(join(customOne, 'smoke-install-one', 'SKILL.md'), 'utf8').then(() => false, () => true),
+)
+const customMissing = await invoke(
+  installRoute,
+  postReq('/skill-map/install', { source: 'zip', zipBase64: archiveB64, target: 'custom' }, WRITE_HEADERS),
+)
+ok('custom target without a directory is a 400', customMissing.status === 400)
+const customRelative = await invoke(
+  installRoute,
+  postReq('/skill-map/install', { source: 'zip', zipBase64: archiveB64, target: 'custom', destDir: 'relative/dir' }, WRITE_HEADERS),
+)
+ok('a relative custom directory is a 400', customRelative.status === 400)
+const githubBadSpec = await invoke(
+  installRoute,
+  postReq('/skill-map/install', { source: 'github', spec: 'not a repo' }, WRITE_HEADERS),
+)
+ok('an invalid GitHub coordinate is refused with 400', githubBadSpec.status === 400)
+
+// A local HTTP server stands in for the GitHub archive endpoint.
+const archiveServer = createServer((req, res) => {
+  if (req.url === '/acme/skills/archive/refs/heads/main.zip') {
+    res.writeHead(200, { 'content-type': 'application/zip' })
+    res.end(storeZip(archiveEntries))
+    return
+  }
+  res.writeHead(404, { 'content-type': 'text/plain' })
+  res.end('not found')
+})
+await new Promise((resolvePromise) => archiveServer.listen(0, '127.0.0.1', resolvePromise))
+const archivePort = archiveServer.address().port
+globalThis.fetch = (url, init) => realFetch(url, init)
+process.env.DSH_SKILL_MAP_GITHUB_BASE = `http://127.0.0.1:${archivePort}`
+
+const githubPreviewResponse = await invoke(
+  installPreviewRoute,
+  postReq('/skill-map/install/preview', { source: 'github', spec: 'acme/skills' }, WRITE_HEADERS),
+)
+const githubPreviewBody = JSON.parse(githubPreviewResponse.body)
+ok(
+  'GitHub preview downloads the archive once and lists its skills',
+  githubPreviewResponse.status === 200 &&
+    githubPreviewBody.ok === true &&
+    githubPreviewBody.owner === 'acme' &&
+    githubPreviewBody.repo === 'skills' &&
+    githubPreviewBody.branch === 'main' &&
+    githubPreviewBody.skills.some((item) => item.valid && item.name === 'smoke-install-one'),
+  githubPreviewResponse.body.slice(0, 300),
+)
+const githubOne = githubPreviewBody.skills.find((item) => item.valid && item.name === 'smoke-install-one')
+const installGithubOne = await invoke(
+  installRoute,
+  postReq(
+    '/skill-map/install',
+    { source: 'github', spec: 'acme/skills', directory: githubOne?.directory ?? '', target: 'user-dsh' },
+    WRITE_HEADERS,
+  ),
+)
+const installGithubOneBody = JSON.parse(installGithubOne.body)
+ok(
+  'GitHub row install installs exactly the chosen skill and records provenance',
+  installGithubOne.status === 200 &&
+    installGithubOneBody.installed.length === 1 &&
+    installGithubOneBody.installed[0].name === 'smoke-install-one' &&
+    installGithubOneBody.installed[0].key,
+  installGithubOne.body.slice(0, 300),
+)
+ok(
+  'the GitHub install wrote the file into the user skills root',
+  (await readFile(join(dshHomeDir, 'skills', 'smoke-install-one', 'SKILL.md'), 'utf8')).includes('smoke-install-one'),
+)
+const catalogAfterGithub = JSON.parse((await invoke(catalogRoute, { method: 'GET', url: '/skill-map/catalog.json' })).body)
+const githubSkill = catalogAfterGithub.roots
+  .flatMap((root) => root.skills)
+  .find((skill) => skill.path === join(dshHomeDir, 'skills', 'smoke-install-one', 'SKILL.md'))
+ok(
+  'the GitHub install records owner, repo and branch provenance',
+  githubSkill?.origin?.kind === 'github' &&
+    githubSkill?.origin?.owner === 'acme' &&
+    githubSkill?.origin?.repo === 'skills' &&
+    githubSkill?.origin?.branch === 'main' &&
+    githubSkill?.origin?.directory === 'smoke-install-one',
+  JSON.stringify(githubSkill?.origin ?? null),
+)
+
+const githubMissingResponse = await invoke(
+  installPreviewRoute,
+  postReq('/skill-map/install/preview', { source: 'github', spec: 'acme/absent' }, WRITE_HEADERS),
+)
+const githubMissingBody = JSON.parse(githubMissingResponse.body)
+ok(
+  'a missing GitHub repository is a 404 with a readable error',
+  githubMissingResponse.status === 404 && typeof githubMissingBody.error === 'string' && githubMissingBody.error.length > 0,
+  githubMissingBody.error,
+)
+
+delete process.env.DSH_SKILL_MAP_GITHUB_BASE
+globalThis.fetch = async () => {
+  throw new Error('fetch is not expected during this offline test')
+}
+await new Promise((resolvePromise) => archiveServer.close(resolvePromise))
+
+const installPanelTree = InstallPanel({ onInstalled: () => {}, onClose: () => {} })
+const installPanelText = textOf(installPanelTree)
+ok(
+  'the installer card renders its title, source tabs and preview button',
+  installPanelText.includes('安装技能') &&
+    installPanelText.includes('GitHub 仓库') &&
+    installPanelText.includes('ZIP 文件') &&
+    installPanelText.includes('获取技能列表'),
+)
+ok(
+  'the collapsed list shows the install toggle text in the bundle',
+  source.includes('＋ 安装技能') && source.includes('收起安装'),
+)
 
 console.log(
   `\n${checks} checks passed (${catalog.totals.active} active / ${catalog.totals.shadowed} shadowed / ${catalog.totals.invalid} invalid / ${catalog.totals.disabled ?? 0} disabled).`,
