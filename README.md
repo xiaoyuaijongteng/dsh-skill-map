@@ -60,6 +60,8 @@
 
 ![滚动后](docs/panel-0.2.3-scrolled.png)
 
+> 截图已裁掉左侧栏，路径中的用户名以 `<user>` 代替。
+
 面板不依赖 Remote 服务、不需要打开会话：node 半边注册 `GET /skill-map/catalog.json`，浏览器端只 `fetch` 这份 JSON。Electron 桌面端没有 Web Server，那段路由注册会自动跳过，工具照常可用。
 
 ### 安装技能（0.5.0）
