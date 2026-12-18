@@ -970,9 +970,12 @@ if (shadowedRoot) {
 const filtered = RootSection({ root: realRoot, query: 'zzz-no-such-skill-zzz' })
 ok('a filter with no match renders the empty state', textOf(filtered).includes('没有匹配的技能'))
 const searchingTree = RootSection({ root: realRoot, query: firstName.toLowerCase().slice(0, 3) })
+const searchingFlat = textOf(searchingTree).replace(/\s+/g, '')
 ok(
   'a search query expands matching roots without the toggle',
-  searchingTree.props['data-open'] === '1' && textOf(searchingTree).includes(firstName) && !textOf(searchingTree).includes('展开（'),
+  searchingTree.props['data-open'] === '1' &&
+    searchingFlat.includes(firstName.replace(/\s+/g, '')) &&
+    !textOf(searchingTree).includes('展开（'),
 )
 ok('matches() is case-insensitive on names', matches({ name: 'Docx' }, 'docx') === true)
 ok('matches() rejects unrelated queries', matches({ name: 'docx' }, 'zzz') === false)
@@ -1352,6 +1355,110 @@ ok(
   'the collapsed list shows the install toggle text in the bundle',
   source.includes('＋ 安装技能') && source.includes('收起安装'),
 )
+
+// ---------------------------------------------------------------------------
+// 9. Phase 5 polish: highlight, clock, peer notice and per-root paging.
+// ---------------------------------------------------------------------------
+const {
+  highlight,
+  formatClock,
+  PeerNotice,
+  PEER_KIND_LABEL,
+  PAGE_SIZE,
+  RELOAD_COOLDOWN_MS,
+} = moduleExports.internals
+
+const marked = highlight('Hello World', 'wor')
+ok(
+  'highlight marks the matched slice case-insensitively and keeps the rest',
+  Array.isArray(marked) &&
+    marked.some((part) => part && part.type === 'mark' && textOf(part) === 'Wor') &&
+    marked.map(textOf).join('').replace(/\s+/g, '') === 'HelloWorld',
+)
+const allMarks = highlight('doc Doc DOCx', 'doc').filter((part) => part && part.type === 'mark')
+ok('highlight marks every occurrence', allMarks.length === 3)
+ok(
+  'highlight treats the needle literally and returns the plain string without a match',
+  highlight('a.b.c', '.').filter((part) => part && part.type === 'mark').length === 2 &&
+    highlight('Hello', 'zzz') === 'Hello' &&
+    highlight('Hello', '') === 'Hello' &&
+    highlight(null, 'a') === '',
+)
+
+ok(
+  'formatClock renders local HH:MM:SS and tolerates empty input',
+  /^\d{2}:\d{2}:\d{2}$/.test(formatClock('2026-12-18T19:04:56+08:00')) && formatClock('') === '' && formatClock('nope') === '',
+)
+ok(
+  'peer kind labels cover all kinds',
+  PEER_KIND_LABEL.conflict === '编辑冲突' && PEER_KIND_LABEL.compatible === '已兼容' && PEER_KIND_LABEL.info === '仅提示',
+)
+
+const peerTree = PeerNotice({
+  peers: {
+    profiles: [{ name: 'web', dir: 'C:/x/profiles/web' }],
+    peers: [
+      {
+        id: 'skill-manager-gui',
+        kind: 'conflict',
+        title: '另一个技能管理器',
+        detail: '会编辑同一批 SKILL.md',
+        advice: '建议只留一个',
+        profile: 'web',
+        packageName: 'dsh-plugin-skill-manager-gui',
+        version: '0.1.5',
+        ambiguous: false,
+      },
+    ],
+  },
+})
+const peerText = textOf(peerTree)
+ok(
+  'PeerNotice shows the kind label, title, detail and advice',
+  peerText.includes('编辑冲突') && peerText.includes('另一个技能管理器') && peerText.includes('会编辑同一批') && peerText.includes('建议只留一个'),
+)
+ok(
+  'PeerNotice renders nothing for an empty or missing list',
+  PeerNotice({ peers: { profiles: [], peers: [] } }) === null && PeerNotice({ peers: null }) === null,
+)
+ok(
+  'the page-source carries the peers banner and header stats classes',
+  source.includes('dsh-skills-peers') && source.includes('dsh-skills-stats'),
+)
+
+function findNodes(node, predicate, found = []) {
+  if (!node || typeof node !== 'object') return found
+  if (Array.isArray(node)) {
+    node.forEach((item) => findNodes(item, predicate, found))
+    return found
+  }
+  if (predicate(node)) found.push(node)
+  if (Array.isArray(node.children)) node.children.forEach((child) => findNodes(child, predicate, found))
+  return found
+}
+
+const manySkills = Array.from({ length: 65 }, (_, index) => ({
+  ...firstSkill,
+  name: `paged-${String(index).padStart(2, '0')}`,
+  path: `/tmp/paged-${index}/SKILL.md`,
+  description: 'paged fixture',
+}))
+const pagedRoot = { ...realRoot, skills: manySkills }
+const pagedTree = RootSection({ root: pagedRoot, query: '', expanded: true })
+const pagedRows = findNodes(pagedTree, (node) => typeof node.type === 'function')
+ok('a root renders only the first page of rows', PAGE_SIZE === 30 && pagedRows.length === PAGE_SIZE, `${pagedRows.length}`)
+const moreButton = findNodes(pagedTree, (node) => node.props?.className === 'dsh-skills-more')[0]
+ok('the paging button reports how many rows are left', Boolean(moreButton) && textOf(moreButton).includes('显示更多（还有 35 个）'))
+ok('the section carries its source for styling', pagedTree.props['data-source'] === realRoot.source)
+
+const smallRoot = { ...realRoot, skills: manySkills.slice(0, 10) }
+const smallTree = RootSection({ root: smallRoot, query: '', expanded: true })
+ok(
+  'a short root renders no paging button',
+  findNodes(smallTree, (node) => node.props?.className === 'dsh-skills-more').length === 0 &&
+    findNodes(smallTree, (node) => typeof node.type === 'function').length === 10,
+)
+ok('the refresh debounce constant is exposed', RELOAD_COOLDOWN_MS === 500)
 
 console.log(
   `\n${checks} checks passed (${catalog.totals.active} active / ${catalog.totals.shadowed} shadowed / ${catalog.totals.invalid} invalid / ${catalog.totals.disabled ?? 0} disabled).`,

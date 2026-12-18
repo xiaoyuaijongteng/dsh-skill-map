@@ -12,7 +12,7 @@
 
 三种用法：侧栏面板（DSH Web）、`skill_map` 工具（会话里）、CLI（终端）。
 
-> 当前版本 **0.5.0**（Phase 4 安装：GitHub 仓库 / ZIP），要求 DSH `^0.3.0-rc.2`（已在 0.3.0-rc.2 实机验证）。
+> 当前版本 **0.6.0**（Phase 5 打磨：UI 优化 + 配套插件检测），要求 DSH `^0.3.0-rc.2`（已在 0.3.0-rc.2 实机验证）。
 
 ## 面板
 
@@ -20,11 +20,10 @@
 
 | 区域 | 内容 |
 | --- | --- |
-| 顶部（固定） | `技能总览` + 版本徽标 + 生效/被遮蔽/无效/目录数统计，右侧「＋ 安装技能」按钮 |
-| 筛选行（固定） | 按名称或描述筛选的输入框、刷新按钮 |
-| 内容区（滚动） | 按 rank 分区；**每个分区默认收起**，点分区头右侧「展开（N）」才显示该区的行（再点「收起」）；每区显示来源、绝对路径、条目数；每行状态标签 + 名称 + 两行描述 + 标签 chips（手改过的会带「手改」标记） |
+| 顶部（固定） | 第一行：`技能总览` + 版本徽标 + 统计（带色点的 生效 / 被遮蔽 / 无效 / 目录数 + 「更新于 HH:MM:SS」）；第二行：搜索框（放大镜图标 + 清空 ×）、「＋ 安装技能」、刷新按钮 |
+| 内容区（滚动） | 按 rank 分区；**每个分区默认收起**，点分区头右侧「展开（N）」才显示该区的行（再点「收起」）；每区显示来源、绝对路径、条目数（空目录 / 目录不存在各有标注）；每行状态标签 + 名称 + 两行描述 + 标签 chips（手改过的会带「手改」标记）；筛选时匹配的文字高亮为 `<mark>` |
 
-被遮蔽的行会额外给出胜出者的 `rank` 与路径；无效行给出丢弃原因；某个根目录不存在时该区直接标注「目录不存在」。在筛选框输入内容时，有匹配的分区会自动展开并只显示匹配的行。列表每 20 秒自动重取一次。点击任意一行进入详情。
+被遮蔽的行会额外给出胜出者的 `rank` 与路径；无效行给出丢弃原因；某个根目录不存在时该区直接标注「目录不存在」。在筛选框输入内容时，有匹配的分区会自动展开并只显示匹配的行，顶部会显示「筛选「…」：匹配 N 个技能」。列表每 20 秒自动重取一次（手动刷新有 500ms 冷却）。每个分区一次最多渲染 30 行，多出来的用「显示更多（还有 N 个）」分页。点击任意一行进入详情。
 
 ### 技能详情（0.3.1，0.4.0 起可编辑与回滚）
 
@@ -79,6 +78,20 @@
 - 安装只是把文件复制进技能根目录：DSH 的技能索引发现文件变化后自动失效，下一次模型调用或 `skill_map` / 面板请求即可看到新技能；无需重启。
 - GitHub 归档走 `https://github.com/<owner>/<repo>/archive/refs/heads/<branch>.zip`，先试 `main` 再试 `master`（或你在列表里选好的分支）；网络不可达/仓库不存在时面板会给出可读错误。下载与解压逻辑移植自 [sulfide2085/dsh-skill-manager](https://github.com/sulfide2085/dsh-skill-manager)（MIT），改成零依赖实现（`lib/install.js`）。测试用的 `DSH_SKILL_MAP_GITHUB_BASE` 可把归档地址指向本地服务。
 
+### 配套插件检测与界面优化（0.6.0）
+
+`cache.json` 同目录的清单响应里多了 `peers`（`{ profiles, peers }`）：node 半边读当前 profile 的依赖与 `node_modules` 里装着的包，如果发现别的技能管理器插件，会在面板顶部显示一条提示。它只读不写、只是提示，不会替你卸载任何东西：
+
+| 检测到的包 | 判定 | 含义 |
+| --- | --- | --- |
+| `dsh-plugin-skill-manager-gui` | **编辑冲突** | 它也会编辑同一批 `SKILL.md`，两边同时改有互相覆盖的风险，建议只保留一个 |
+| `dsh-skill-manager`（含 `lib/skill-repo.js` / `lib/skill-zip.js`） | 已兼容 | sulfide2085/dsh-skill-manager；停用靠改名为 `SKILL.md.disabled`，本面板能识别这种停用态，可共存 |
+| `dsh-skill-manager`（含 `lib/provider.js`） | 仅提示 | CLAPEILL/dsh-skill-manager 会以独立 provider 注册隐藏技能，认知上可能与本面板的「文件系统全量」不同 |
+| `@wisdoverse/dsh-skills-manager` | 仅提示 | Wisdoverse/dsh-skills-manager-plugin，自带 triggers/hooks 等扩展字段来源 |
+| 同名的 `dsh-skill-manager` 但目录结构分不出是哪家 | 模糊（ambiguous） | 不猜，只标记「有同名插件，无法判断来源」 |
+
+界面细节（0.6.0）：标题栏统计改成带颜色圆点的数字 + 「更新于」时间戳；搜索框带放大镜与清空按钮；名称/描述里匹配关键词高亮；每个分区最多先渲染 30 行（分页按钮「显示更多（还有 N 个）」）；空目录与目录不存在有不同标注；手动刷新有 500ms 冷却。`lib/peers.js` 是零依赖实现，用 `DSH_PROFILE_DIR` / `DSH_PROFILE` 或扫描 `DSH_HOME/profiles/*` 收集 profile 依赖。
+
 ## 安装
 
 ### 本地路径（推荐，当前用法）
@@ -86,7 +99,7 @@
 1. 打开 DSH Web → 左下角 **插件**；
 2. **添加插件** → 本地路径填 `C:\Users\q123q\Documents\playai\dsh-skill-map`；
 3. 重启 `dsh web`（插件清单在启动时读取，客户端 bundle 也在这时取）；
-4. 左侧栏出现「技能」图标；面板标题旁应显示 `v0.4.1`。
+4. 左侧栏出现「技能」图标；面板标题旁应显示 `v0.6.0`。
 
 ### 直接改 profile
 
@@ -157,7 +170,7 @@ node bin/cli.js --max-desc 60            # 截断描述长度
 
 | 路由 | 返回 |
 | --- | --- |
-| `/skill-map/catalog.json` | 面板清单：`generatedAt`、`dataDir`、`cacheError`、`cwd`、`projectRoot`、`totals`、`roots[]`（含 `disabled` 计数）；每个 skill 带 `key/sha256/mtimeMs/size/tags/summary/origin/writability` |
+| `/skill-map/catalog.json` | 面板清单：`generatedAt`、`dataDir`、`cacheError`、`cwd`、`projectRoot`、`totals`、`roots[]`（含 `disabled` 计数）、`peers`（0.6.0 起，见上）；每个 skill 带 `key/sha256/mtimeMs/size/tags/summary/origin/writability` |
 | `/skill-map/skill?path=<清单里的绝对路径>` | GET/HEAD，懒加载单个 skill：`{ ok, path, frontmatter, body, raw, meta }`；`path` 必须命中当前清单（否则 404），缺 `path` 为 400，其它方法 405 |
 | `POST /skill-map/tags` | `{ key, tags: string[] }` 覆盖手动标签；未知标签 400、未知 key 404，返回 `{ ok, key, tags }` |
 | `POST /skill-map/summary` | `{ key, text }` 保存精简版（trim 后写入，`sourceHash` 取当前 sha256）；`{ key, clear: true }` 清除；空文本 400 |
@@ -184,7 +197,8 @@ GET 路由注册显式写 `auth: 'required'`：DSH ≥ 0.2.2-rc.2 默认就是 r
 - 编辑表单只覆盖 `description` / `whenToUse` / 两个调用开关 / 正文；`name` 与 frontmatter 里其他键（`metadata` 等）不在表单里（原样保留，属性值里的引号/转义风格在重写后可能变成双引号）。
 - 备份快照保存在插件数据目录，最多 20 份且不随技能目录被 git 跟踪；需要长期留存的旧版本请自行另存。
 - 历史快照是整份 SKILL.md，不做多文件或目录级回滚；「精简版」的缓存与标签手改仍没有历史（它们的写入不是文件）。
-- 更新检查与停用（`SKILL.md.disabled` 的重命名开关）界面仍是 Phase 5，尚未提供；安装遇到同名冲突只报告、不提供覆盖按钮。
+- 更新检查与停用（`SKILL.md.disabled` 的重命名开关）界面仍未提供；安装遇到同名冲突只报告、不提供覆盖按钮。
+- 配套插件检测是启发式（profile 的 `package.json` 与 `node_modules` 布局），同名包分不清来源时只标 `ambiguous`，不会阻止安装或运行。
 
 ## 排查
 
@@ -200,19 +214,20 @@ GET 路由注册显式写 `auth: 'required'`：DSH ≥ 0.2.2-rc.2 默认就是 r
 
 ```powershell
 cd C:\Users\q123q\Documents\playai\dsh-skill-map
-npm test                        # 下面六条串起来跑
+npm test                        # 下面七条串起来跑
 node scripts/check-manifest.mjs # manifest 闸门：dsh.client.platform / ./client / inject 形状
 node scripts/smoke.mjs          # 23 项：扫描器（含 .disabled）+ 工具定义，0 依赖，临时目录造夹具
 node scripts/smoke-edit.mjs     # 45 项：frontmatter 重写、校验、幂等、原子写与扫描往返
 node scripts/smoke-install.mjs  # 61 项：ZIP 解析与安全限制、归档发现、安装/单技能/冲突、GitHub 下载重试与 main→master 回退
-node scripts/smoke-client.mjs   # 172 项：bundle 装载、槽位注册、面板渲染、高度贴合、滚动契约、11 条 HTTP 路由（CSRF/乐观锁/流式生成/错误路径/安装预览与落盘、真实 HTTP 往返）、详情/编辑/安装卡片辅助函数
+node scripts/smoke-peers.mjs    # 19 项：配套插件检测（冲突 / 已兼容 / 仅提示 / 模糊 / 多 profile / 坏 package.json）
+node scripts/smoke-client.mjs   # 185 项：bundle 装载、槽位注册、面板渲染、高度贴合、滚动契约、11 条 HTTP 路由（CSRF/乐观锁/流式生成/错误路径/安装预览与落盘、真实 HTTP 往返）、详情/编辑/安装卡片辅助函数、高亮/分页/配套提示
 node scripts/smoke-store.mjs    # 44 项：标签规则、缓存合并/失效、手动标签、精简版写入与过期、备份轮转、settings
 node bin/cli.js --cwd .         # 直接看当前工作区
 ```
 
 工具定义零依赖：`lib/index.js` 手写 `ToolDefinition`，其中两份原始 JSON Schema 由 `scripts/compile-schema.mjs`（一次性生成器，需真实 `@deepseek-ai/dsh-tools`）产出后硬编码，因此本包安装位置不需要能解析到 `@deepseek-ai/*` 运行时包。
 
-node 半边文件：`lib/index.js`（工具 + 路由 + 详情）、`lib/scan.js`（发现/遮蔽/停用/渲染）、`lib/edit.js`（frontmatter 写回、校验与原子写）、`lib/tags.js`（规则标签）、`lib/store.js`（cache/settings/backups，零依赖）、`lib/install.js`（ZIP 解析、GitHub 归档下载与技能安装，零依赖）。浏览器半边仍只 `require('react')`，不碰任何 `@deepseek-ai/*` 客户端包（DSH 0.3 已升到 React 19，宿主模块表只提供 `react` / `react/jsx-runtime` 等）。
+node 半边文件：`lib/index.js`（工具 + 路由 + 详情）、`lib/scan.js`（发现/遮蔽/停用/渲染）、`lib/edit.js`（frontmatter 写回、校验与原子写）、`lib/tags.js`（规则标签）、`lib/store.js`（cache/settings/backups，零依赖）、`lib/install.js`（ZIP 解析、GitHub 归档下载与技能安装，零依赖）、`lib/peers.js`（配套技能管理器插件检测，零依赖）。浏览器半边仍只 `require('react')`，不碰任何 `@deepseek-ai/*` 客户端包（DSH 0.3 已升到 React 19，宿主模块表只提供 `react` / `react/jsx-runtime` 等）。
 
 浏览器半边 `lib/client.js` 是手写的 CommonJS bundle（`window.__ModuleLoader__.load`），不经过打包器：`react` 从宿主模块表取，样式与组件全部自带。它只注册两个槽位：
 
@@ -229,6 +244,7 @@ node 半边文件：`lib/index.js`（工具 + 路由 + 详情）、`lib/scan.js`
 
 ## 变更记录
 
+- **0.6.0**：Phase 5 打磨与 UI 优化——清单响应新增 `peers`（配套插件检测：编辑冲突 / 已兼容 / 仅提示 / 模糊），面板顶部提示；标题栏统计改成带色点 + 「更新于」时间戳；搜索框带放大镜和清空按钮，匹配文字高亮；每个分区一次最多渲染 30 行并有「显示更多（还有 N 个）」分页；空目录 / 目录不存在各有标注；手动刷新 500ms 冷却。新增 `lib/peers.js` 与 `scripts/smoke-peers.mjs`（19 项）；smoke-client 172 → 185 项。
 - **0.5.0**：Phase 4 安装技能——面板顶部「＋ 安装技能」卡片：GitHub 仓库（`owner/repo` 或链接，可选分支/目录，下载归档上限 64 MiB）与本地 ZIP（上限 16 MiB，解压后 128 MiB / 4000 条目），先预览有效/无效技能再安装（单个或全部），三种安装目标（全局 / 当前工作区 / 自定义目录，记住上次选择为默认），绝不覆盖同名冲突，安装来源写入 `origin`；新增 `lib/install.js`（移植自 sulfide2085/dsh-skill-manager，MIT，零依赖）与路由 `/skill-map/install/options`、`/skill-map/install/preview`、`/skill-map/install`；新增 `scripts/smoke-install.mjs`（61 项），smoke-client 141 → 172 项（11 条路由 + 安装卡片）。
 - **0.4.1**：分区默认收起——每个 rank 分区默认只显示头部（rank、来源、路径、条目数），用头部右侧「展开（N）」/「收起」按钮展开该分区；有筛选关键词时匹配的分区自动展开（按钮隐藏）。smoke-client 新增 8 项折叠/按钮/搜索自动展开断言（133 → 141 项）。
 - **0.4.0**：Phase 3 编辑与回滚——详情页可编辑并保存 SKILL.md（frontmatter 受管字段 + 正文，保留其他键，写前校验、`sha256` 乐观锁、同目录临时文件原子写），保存/恢复前自动快照旧内容（滚动 20 份），历史列表 + 行级 diff（LCS）+ 可撤销的恢复；新增 `lib/edit.js` 与路由 `/skill-map/skill/save`、`/skill-map/skill/history`、`/skill-map/skill/restore`（均 `auth: 'required'` + 同源/CSRF 校验）；权限边界（内置 rank≥600 只读、无效/停用不可编、符号链接与越界拒绝、只读文件拒绝）；新增 `scripts/smoke-edit.mjs`（45 项）；smoke-client 94 → 133 项（测试改用隔离的临时 DSH_HOME 夹具，不再依赖本机真实技能）。
